@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Miller Indices → Sketch</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#222831; --red:#b21f24; --paper:#f4f5f7; --panel:#ffffff; --line:#cdd4dd;
+    --blue:#1f5fa8; --cyan:#23b5d3; --mut:#5b6878; --mono:"Consolas","SF Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Segoe UI",Arial,sans-serif;background:var(--paper);color:var(--ink);min-height:100vh;display:flex;flex-direction:column}
+  header{background:var(--red);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px}
+  header h1{font-size:1.05rem;font-weight:600}
+  header span{font-size:.74rem;opacity:.85;font-family:var(--mono)}
+  .bar{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .bar input{flex:1;min-width:220px;padding:11px 14px;border:1px solid var(--line);font-family:var(--mono);font-size:1.15rem;border-radius:4px;background:#fbfcfe}
+  .bar input:focus{outline:2px solid var(--blue);border-color:var(--blue)}
+  .bar button{padding:11px 22px;background:var(--red);color:#fff;border:none;font-size:.85rem;font-weight:600;letter-spacing:.5px;cursor:pointer;border-radius:4px}
+  .bar button:hover{filter:brightness(.92)}
+  .hint{width:100%;font-size:.74rem;color:var(--mut)}
+  .hint code{font-family:var(--mono);background:#eef0f3;padding:1px 5px;border-radius:3px;margin:0 2px}
+  .chips{display:flex;flex-wrap:wrap;gap:5px}
+  .chips button{font-family:var(--mono);font-size:.78rem;padding:5px 9px;border:1px solid var(--line);background:#fff;cursor:pointer;border-radius:3px;color:var(--ink)}
+  .chips button:hover{border-color:var(--blue);color:var(--blue)}
+  .main{flex:1;display:grid;grid-template-columns:1fr 320px;min-height:0}
+  @media(max-width:820px){.main{grid-template-columns:1fr}}
+  .viz{position:relative;background:#fff;min-height:430px}
+  #c3d{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  .hud{position:absolute;top:10px;left:14px;font-family:var(--mono);font-size:.8rem;color:var(--mut);pointer-events:none}
+  .hud b{color:var(--ink);font-size:1.15rem}
+  .legend{position:absolute;bottom:10px;left:14px;font-size:.7rem;color:var(--mut)}
+  .side{background:var(--panel);border-left:1px solid var(--line);padding:16px;overflow-y:auto}
+  @media(max-width:820px){.side{border-left:none;border-top:1px solid var(--line)}}
+  .result{padding:12px;background:#f4f7fa;border-left:3px solid var(--blue);font-size:.86rem;line-height:1.6;border-radius:0 3px 3px 0}
+  .result .big{font-family:var(--mono);font-size:1.5rem;display:block;margin-bottom:6px}
+  .result.err{border-left-color:var(--red);color:var(--red)}
+  .steps{margin-top:12px;font-size:.79rem;color:#3a4452;line-height:1.85;background:#fffdf2;border:1px solid #efe8c8;padding:10px;border-radius:3px}
+  .steps b{color:var(--red)}
+  .steps code{font-family:var(--mono);background:#fff;padding:0 3px;border:1px solid #eee;border-radius:2px}
+  .overbar{text-decoration:overline}
+  small.note{display:block;margin-top:14px;color:var(--mut);font-size:.74rem;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <h1>Miller Indices → Correct Sketch</h1>
+  <span>drag = rotate · scroll = zoom · double-click = reset view</span>
+</header>
+
+<div class="bar">
+  <input id="q" placeholder="type indices, e.g. (124)  or  [1-10]  or  (10-10)  or  [11-20]" value="(124)">
+  <button onclick="solve()">DRAW ANSWER</button>
+  <div class="hint">
+    Use <code>( )</code> for planes, <code>[ ]</code> for directions, <code>-</code> for a bar (1̄).
+    3 indices = cubic cell · 4 indices = hexagonal cell.
+    Separate multi-digit indices with spaces or commas, e.g. <code>(12 1 0)</code>.
+  </div>
+  <div class="chips">
+    <button onclick="go('(124)')">(124)</button>
+    <button onclick="go('(012)')">(012)</button>
+    <button onclick="go('(3-20)')">(3̄… 2 0)→(32̄0)</button>
+    <button onclick="go('(3-12)')">(31̄2)</button>
+    <button onclick="go('[1-10]')">[11̄0]</button>
+    <button onclick="go('[10-2]')">[102̄]</button>
+    <button onclick="go('[-32-1]')">[3̄21̄]</button>
+    <button onclick="go('(0001)')">(0001)</button>
+    <button onclick="go('(10-10)')">(101̄0)</button>
+    <button onclick="go('[11-20]')">[112̄0]</button>
+    <button onclick="go('[-12-10]')">[1̄21̄0]</button>
+  </div>
+</div>
+
+<div class="main">
+  <div class="viz">
+    <canvas id="c3d"></canvas>
+    <div class="hud" id="hud"></div>
+    <div class="legend">blue = plane/direction · red O′ = shifted origin (needed for negative indices) · dots = intercepts</div>
+  </div>
+  <div class="side" id="side"></div>
+</div>
+
+<script>
+/* ---------------- parsing ---------------- */
+function parseQuery(s){
+  s=s.trim();
+  let kind=null;
+  if(/^\(.*\)$/.test(s))kind="plane";
+  else if(/^\[.*\]$/.test(s))kind="dir";
+  else return{err:"Wrap planes in ( ) and directions in [ ] — e.g. (124) or [1-10]."};
+  const inner=s.slice(1,-1).trim();
+  let idx=[];
+  if(/[\s,]/.test(inner)){
+    idx=inner.split(/[\s,]+/).filter(Boolean).map(Number);
+    if(idx.some(isNaN))return{err:"Couldn't read the numbers — use digits with optional minus signs."};
+  }else{
+    // char-by-char: '-' binds to next digit
+    let neg=false;
+    for(const ch of inner){
+      if(ch==="-"){neg=true;continue}
+      if(/\d/.test(ch)){idx.push(neg?-Number(ch):Number(ch));neg=false;continue}
+      if(ch==="."||ch==="/")return{err:"Indices must be integers. (Use spaces for multi-digit indices.)"};
+      return{err:`Unexpected character "${ch}".`};
+    }
+    if(neg)return{err:"A minus sign needs a digit after it."};
+  }
+  if(idx.length===3)return{kind,sys:"cubic",idx};
+  if(idx.length===4)return{kind,sys:"hex",idx};
+  return{err:"Enter 3 indices (cubic) or 4 indices (hexagonal)."};
+}
+
+/* ---------------- math utils ---------------- */
+const gcd=(a,b)=>{a=Math.abs(a);b=Math.abs(b);while(b){[a,b]=[b,a%b]}return a};
+const bar=n=>n<0?`<span class="overbar">${Math.abs(n)}</span>`:String(n);
+const pL=a=>`(${a.map(bar).join("\u2009")})`;
+const dL=a=>`[${a.map(bar).join("\u2009")}]`;
+function frac(x){let bn=0,bd=1,be=1e9;for(let d=1;d<=60;d++){const n=Math.round(x*d),e=Math.abs(x-n/d);if(e<be-1e-12){bn=n;bd=d;be=e}}return[bn,bd]}
+const fmt=v=>{if(!isFinite(v))return v>0?"∞":"−∞";const[n,d]=frac(v);return d===1?String(n):`${n}/${d}`};
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function inv3(m){
+  const[a,b,c]=m[0],[d,e,f]=m[1],[g,h,i]=m[2];
+  const A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C;
+  return[[A/det,(c*h-b*i)/det,(b*f-c*e)/det],[B/det,(a*i-c*g)/det,(c*d-a*f)/det],[C/det,(b*g-a*h)/det,(a*e-b*d)/det]];
+}
+const mv=(m,v)=>[dot3(m[0],v),dot3(m[1],v),dot3(m[2],v)];
+
+function clipPlane(verts,edges,n,d){
+  const f=p=>dot3(n,p)-d,V=[];
+  for(const[i,j]of edges){
+    const a=verts[i],b=verts[j],fa=f(a),fb=f(b);
+    if(Math.abs(fa)<1e-9)V.push(a.slice());
+    if(fa*fb<-1e-12){const t=fa/(fa-fb);V.push([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2])])}
+  }
+  const U=[];for(const p of V)if(!U.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2])<1e-6))U.push(p);
+  if(U.length<3)return[];
+  const c=U.reduce((s,p)=>[s[0]+p[0],s[1]+p[1],s[2]+p[2]],[0,0,0]).map(v=>v/U.length);
+  let ref=Math.abs(n[0])>=Math.abs(n[1])&&Math.abs(n[0])>=Math.abs(n[2])?[0,1,0]:[1,0,0];
+  const t1=[n[1]*ref[2]-n[2]*ref[1],n[2]*ref[0]-n[0]*ref[2],n[0]*ref[1]-n[1]*ref[0]];
+  const t2=[n[1]*t1[2]-n[2]*t1[1],n[2]*t1[0]-n[0]*t1[2],n[0]*t1[1]-n[1]*t1[0]];
+  const ang=(p,t)=>Math.atan2(dot3([p[0]-c[0],p[1]-c[1],p[2]-c[2]],t2),dot3([p[0]-c[0],p[1]-c[1],p[2]-c[2]],t1));
+  U.sort((p,q)=>ang(p)-ang(q));
+  return U;
+}
+
+/* ---------------- scene ---------------- */
+const canvas=document.getElementById("c3d");
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(35,1,0.01,100);
+camera.up.set(0,0,1);
+scene.add(new THREE.AmbientLight(0xffffff,.92));
+const dl=new THREE.DirectionalLight(0xffffff,.4);dl.position.set(2,-3,4);scene.add(dl);
+let cellGroup=new THREE.Group(),itemGroup=new THREE.Group();
+scene.add(cellGroup);scene.add(itemGroup);
+let CTR=[0.5,0.5,0.5],R0=3.4;
+
+const cubeV=[];for(let i=0;i<8;i++)cubeV.push([i&1,(i>>1)&1,(i>>2)&1]);
+const cubeE=[];for(let i=0;i<8;i++)for(let j=i+1;j<8;j++)
+  if(cubeV[i].filter((v,x)=>v!==cubeV[j][x]).length===1)cubeE.push([i,j]);
+
+const HC=1.6;
+const hexAng=[0,60,120,180,240,300].map(a=>a*Math.PI/180);
+const hexV=[];for(const z of[0,HC])for(const a of hexAng)hexV.push([Math.cos(a),Math.sin(a),z]);
+const hexE=[];for(let k=0;k<6;k++){hexE.push([k,(k+1)%6]);hexE.push([6+k,6+(k+1)%6]);hexE.push([k,6+k])}
+const A1=[1,0,0],A2=[Math.cos(2*Math.PI/3),Math.sin(2*Math.PI/3),0],A3=[Math.cos(4*Math.PI/3),Math.sin(4*Math.PI/3),0],CV=[0,0,HC];
+const invMT=inv3([A1,A2,CV]); // n = invMT·(h,k,l) gives n·a1=h, n·a2=k, n·c=l
+
+function makeLabel(txt,scale=0.24,color="#444",italic=true){
+  const cv=document.createElement("canvas");cv.width=256;cv.height=96;
+  const ctx=cv.getContext("2d");
+  ctx.font=`${italic?"italic ":""}50px Georgia`;ctx.fillStyle=color;
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(txt,128,50);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false}));
+  sp.scale.set(scale*2.6,scale,1);return sp;
+}
+function dashed(p1,p2,color=0xb0b6bf){
+  const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...p1),new THREE.Vector3(...p2)]);
+  const ln=new THREE.Line(g,new THREE.LineDashedMaterial({color,dashSize:.07,gapSize:.05}));
+  ln.computeLineDistances();return ln;
+}
+function axisArrow(dir,len,label){
+  const g=new THREE.Group();
+  g.add(new THREE.ArrowHelper(new THREE.Vector3(...dir).normalize(),new THREE.Vector3(0,0,0),len,0x222831,.12,.055));
+  const lb=makeLabel(label,.26,"#222831");
+  lb.position.set(dir[0]*len*1.12,dir[1]*len*1.12,dir[2]*len*1.12);g.add(lb);
+  return g;
+}
+function buildCell(mode){
+  scene.remove(cellGroup);cellGroup=new THREE.Group();scene.add(cellGroup);
+  if(mode==="cubic"){
+    for(const[i,j]of cubeE)cellGroup.add(dashed(cubeV[i],cubeV[j]));
+    cellGroup.add(axisArrow([1,0,0],1.45,"x"));
+    cellGroup.add(axisArrow([0,1,0],1.45,"y"));
+    cellGroup.add(axisArrow([0,0,1],1.45,"z"));
+    CTR=[.5,.5,.5];R0=3.4;
+  }else{
+    for(const[i,j]of hexE)cellGroup.add(dashed(hexV[i],hexV[j]));
+    cellGroup.add(axisArrow(A1,1.5,"a₁"));
+    cellGroup.add(axisArrow(A2,1.5,"a₂"));
+    cellGroup.add(axisArrow(A3,1.5,"a₃"));
+    cellGroup.add(axisArrow([0,0,1],HC*1.3,"c"));
+    cellGroup.add(dashed([0,0,0],[-1.3,0,0]));
+    cellGroup.add(dashed([0,0,0],[-A2[0]*1.3,-A2[1]*1.3,0]));
+    cellGroup.add(dashed([0,0,0],[-A3[0]*1.3,-A3[1]*1.3,0]));
+    CTR=[0,0,HC/2];R0=4.6;
+  }
+  resetView();
+}
+function clearItems(){scene.remove(itemGroup);itemGroup=new THREE.Group();scene.add(itemGroup)}
+function addPolygon(P){
+  if(P.length<3)return false;
+  const verts=[];
+  for(let i=1;i<P.length-1;i++)verts.push(...P[0],...P[i],...P[i+1]);
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(verts,3));
+  geo.computeVertexNormals();
+  itemGroup.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:0x23b5d3,transparent:true,opacity:.62,side:THREE.DoubleSide})));
+  itemGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(P.map(p=>new THREE.Vector3(...p))),new THREE.LineBasicMaterial({color:0x0e6e84})));
+  for(const p of P){
+    const s=new THREE.Mesh(new THREE.SphereGeometry(.028,12,12),new THREE.MeshBasicMaterial({color:0x0e6e84}));
+    s.position.set(...p);itemGroup.add(s);
+  }
+  return true;
+}
+function addArrow(from,to){
+  const dir=new THREE.Vector3(to[0]-from[0],to[1]-from[1],to[2]-from[2]);
+  const len=dir.length();dir.normalize();
+  itemGroup.add(new THREE.ArrowHelper(dir,new THREE.Vector3(...from),len,0x1f5fa8,.16,.08));
+}
+function addOriginMark(o){
+  const s=new THREE.Mesh(new THREE.SphereGeometry(.045,12,12),new THREE.MeshBasicMaterial({color:0xb21f24}));
+  s.position.set(...o);itemGroup.add(s);
+  const lb=makeLabel("O′",.2,"#b21f24");
+  lb.position.set(o[0]+.13,o[1]+.13,o[2]+.13);itemGroup.add(lb);
+}
+function addTick(pos,txt){
+  const lb=makeLabel(txt,.18,"#0e6e84",false);
+  lb.position.set(pos[0]+.12,pos[1]+.12,pos[2]+.12);itemGroup.add(lb);
+}
+
+/* camera */
+const AZ0=.50,EL0=.38;
+let az=AZ0,el=EL0,dist=R0,dragging=false,px=0,py=0;
+function resetView(){az=AZ0;el=EL0;dist=R0}
+function applyCam(){
+  camera.position.set(CTR[0]+dist*Math.cos(el)*Math.cos(az),CTR[1]+dist*Math.cos(el)*Math.sin(az),CTR[2]+dist*Math.sin(el));
+  camera.lookAt(new THREE.Vector3(...CTR));
+}
+canvas.addEventListener("pointerdown",e=>{dragging=true;px=e.clientX;py=e.clientY;canvas.style.cursor="grabbing"});
+window.addEventListener("pointerup",()=>{dragging=false;canvas.style.cursor="grab"});
+window.addEventListener("pointermove",e=>{
+  if(!dragging)return;
+  az-=(e.clientX-px)*.008;el+=(e.clientY-py)*.008;
+  el=Math.max(-1.45,Math.min(1.45,el));px=e.clientX;py=e.clientY;
+});
+canvas.addEventListener("wheel",e=>{e.preventDefault();dist=Math.max(R0*.4,Math.min(R0*2.6,dist+e.deltaY*.004))},{passive:false});
+canvas.addEventListener("dblclick",resetView);
+function resize(){
+  const r=canvas.parentElement.getBoundingClientRect();
+  const h=Math.max(r.height,430);
+  renderer.setSize(r.width,h,false);
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  camera.aspect=r.width/h;camera.updateProjectionMatrix();
+}
+window.addEventListener("resize",resize);
+(function loop(){applyCam();resize();renderer.render(scene,camera);requestAnimationFrame(loop)})();
+
+/* ---------------- the four cases ---------------- */
+const side=document.getElementById("side"),hud=document.getElementById("hud");
+
+function cubicPlane(H){
+  const[h,k,l]=H;
+  if(H.every(v=>v===0))return err("(000) is not a valid plane.");
+  buildCell("cubic");clearItems();
+  const o=[h<0?1:0,k<0?1:0,l<0?1:0];
+  const d=dot3(H,o)+1;
+  addPolygon(clipPlane(cubeV,cubeE,H,d));
+  const names=["x","y","z"];
+  H.forEach((idx,ax)=>{
+    if(idx===0)return;
+    const pos=o.slice();pos[ax]+=1/idx;
+    if(pos[ax]>=-1e-6&&pos[ax]<=1+1e-6)addTick(pos,fmt(1/Math.abs(idx)));
+  });
+  const shifted=o.some(v=>v===1);
+  if(shifted)addOriginMark(o);
+  hud.innerHTML=`plane <b>${pL(H)}</b> — cubic`;
+  side.innerHTML=`
+    <div class="result"><span class="big">${pL(H)}</span>Cubic plane</div>
+    <div class="steps">
+      <b>1.</b> Take reciprocals of the indices → intercepts:<br>
+      ${H.map((v,i)=>`&nbsp;&nbsp;${names[i]} = ${v===0?"∞ (plane ∥ "+names[i]+"-axis)":fmt(1/v)}`).join("<br>")}<br>
+      ${shifted?`<b>2.</b> Negative index ⇒ the plane would fall outside the cell, so <b>move the origin</b> one unit along each negative axis (red O′), then measure the negative intercept from there (slides 21 &amp; 26).`:`<b>2.</b> All intercepts positive — plot directly from the origin.`}
+    </div>
+    ${tip()}`;
+}
+function cubicDir(U){
+  const[u,v,w]=U;
+  if(U.every(x=>x===0))return err("[000] is not a valid direction.");
+  buildCell("cubic");clearItems();
+  const m=Math.max(...U.map(Math.abs));
+  const f=U.map(x=>x/m);
+  const start=[u<0?1:0,v<0?1:0,w<0?1:0];
+  addArrow(start,[start[0]+f[0],start[1]+f[1],start[2]+f[2]]);
+  const shifted=start.some(s=>s===1);
+  if(shifted)addOriginMark(start);
+  hud.innerHTML=`direction <b>${dL(U)}</b> — cubic`;
+  side.innerHTML=`
+    <div class="result"><span class="big">${dL(U)}</span>Cubic direction</div>
+    <div class="steps">
+      <b>1.</b> Divide all indices by the largest index (${m}) → vector components:<br>
+      &nbsp;&nbsp;<code>(${f.map(fmt).join(", ")})</code><br>
+      ${shifted?`<b>2.</b> Negative component ⇒ <b>shift the origin</b> one unit along each negative axis (red O′) so the arrow stays inside the cell (slides 12–13).`:`<b>2.</b> All components positive — draw from the origin.`}
+    </div>
+    ${tip()}`;
+}
+function hexPlane(H){
+  const[h,k,i,l]=H;
+  if(H.every(v=>v===0))return err("(0000) is not a valid plane.");
+  if(i!==-(h+k))return err(`Invalid Miller–Bravais plane: i must equal −(h+k). Here −(h+k) = ${-(h+k)}, but you gave i = ${i}.`);
+  buildCell("hex");clearItems();
+  const n=mv(invMT,[h,k,l]);
+  let o=[0,0,0],d=1;
+  if(l<0){o=[0,0,HC];d=1+dot3(n,o)}
+  const ok=addPolygon(clipPlane(hexV,hexE,n,d));
+  if(l<0)addOriginMark(o);
+  // intercept ticks on a1,a2,a3,c
+  const axes=[[A1,h,"a₁"],[A2,k,"a₂"],[A3,i,"a₃"]];
+  for(const[vec,idx]of axes){
+    if(idx===0)continue;
+    const t=1/idx;
+    if(Math.abs(t)<=1+1e-6)addTick([vec[0]*t,vec[1]*t,o[2]],fmt(t));
+  }
+  if(l!==0){
+    const z=o[2]+HC/l;
+    if(z>=-1e-6&&z<=HC+1e-6)addTick([0,0,z],fmt(1/l));
+  }
+  hud.innerHTML=`plane <b>${pL(H)}</b> — hexagonal`;
+  side.innerHTML=`
+    <div class="result"><span class="big">${pL(H)}</span>Hexagonal (Miller–Bravais) plane</div>
+    <div class="steps">
+      <b>1.</b> Reciprocals → intercepts on the four axes:<br>
+      &nbsp;&nbsp;a₁ = ${h===0?"∞":fmt(1/h)}, a₂ = ${k===0?"∞":fmt(1/k)}, a₃ = ${i===0?"∞":fmt(1/i)}, c = ${l===0?"∞":fmt(1/l)}<br>
+      <b>2.</b> Check: i = −(h+k) = ${bar(i)} ✓<br>
+      ${l<0?`<b>3.</b> Negative c-intercept ⇒ origin shifted to the top face (red O′).`:""}
+      ${!ok?`<br>⚠ This plane lies outside the single cell drawn — it belongs to an adjacent cell; the family member shown by your textbook may use a shifted origin.`:""}
+    </div>
+    ${tip()}`;
+}
+function hexDir(U4){
+  const[u,v,t,w]=U4;
+  if(U4.every(x=>x===0))return err("[0000] is not a valid direction.");
+  if(t!==-(u+v))return err(`Invalid Miller–Bravais direction: t must equal −(u+v). Here −(u+v) = ${-(u+v)}, but you gave t = ${t}.`);
+  buildCell("hex");clearItems();
+  const r=[u*A1[0]+v*A2[0]+t*A3[0], u*A1[1]+v*A2[1]+t*A3[1], w*HC];
+  const planar=Math.hypot(r[0],r[1]), vertical=Math.abs(r[2]);
+  const m=Math.max(planar/1.0,vertical/HC,1e-9);
+  const s=m>1?1/m:1;
+  addArrow([0,0,0],[r[0]*s,r[1]*s,r[2]*s]);
+  // 3-axis equivalent: U=2u+v, V=u+2v, W=w (then reduce)
+  let UVW=[2*u+v,u+2*v,w];
+  const g=UVW.reduce((a,x)=>gcd(a,x),0)||1;UVW=UVW.map(x=>x/g);
+  hud.innerHTML=`direction <b>${dL(U4)}</b> — hexagonal`;
+  side.innerHTML=`
+    <div class="result"><span class="big">${dL(U4)}</span>Hexagonal (Miller–Bravais) direction</div>
+    <div class="steps">
+      <b>1.</b> Vector = u·a₁ + v·a₂ + t·a₃ + w·c with the three basal axes at 120°.<br>
+      <b>2.</b> Check: t = −(u+v) = ${bar(t)} ✓<br>
+      <b>3.</b> 3-axis equivalent (U = 2u+v, V = u+2v, W = w): ${dL(UVW)}
+    </div>
+    ${tip()}`;
+}
+function err(msg){
+  side.innerHTML=`<div class="result err">${msg}</div>`;
+  hud.innerHTML="";
+}
+function tip(){
+  return `<small class="note">Rotate the cell with your mouse to match the orientation in your question — sketches in different books view the cell from different angles, but intercepts and the O′ shift must agree.</small>`;
+}
+
+/* ---------------- dispatch ---------------- */
+function solve(){
+  const r=parseQuery(document.getElementById("q").value);
+  if(r.err)return err(r.err);
+  if(r.sys==="cubic")r.kind==="plane"?cubicPlane(r.idx):cubicDir(r.idx);
+  else r.kind==="plane"?hexPlane(r.idx):hexDir(r.idx);
+}
+function go(s){document.getElementById("q").value=s;solve()}
+document.getElementById("q").addEventListener("keydown",e=>{if(e.key==="Enter")solve()});
+solve();
+</script>
+</body>
+</html>
